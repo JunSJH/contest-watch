@@ -1,0 +1,53 @@
+name: weekly-contest-watch
+
+on:
+  schedule:
+    # UTC 기준. 월요일 00:00 UTC = 월요일 09:00 KST
+    # GitHub 무료 러너는 혼잡 시 수분~수십분 지연될 수 있다 (정시 보장 안 됨)
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "메일 안 보내고 결과만 로그로 확인"
+        type: boolean
+        default: false
+      test_mail:
+        description: "현재 통과분 전체를 메일로 보내서 Gmail 설정 확인 (상태 저장 안 함)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write          # state/seen.json 커밋 back 하기 위함
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run watcher
+        env:
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          MAIL_TO: ${{ secrets.MAIL_TO }}
+          # 선택: 없으면 규칙 기반 필터만 동작
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          python watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.test_mail && '--test-mail' || '' }}
+
+      - name: Commit state
+        if: ${{ !inputs.dry_run && !inputs.test_mail }}
+        run: |
+          git config user.name  "contest-watch"
+          git config user.email "actions@users.noreply.github.com"
+          git add state/seen.json
+          git diff --staged --quiet || git commit -m "state: $(date -u +%F)"
+          git push
