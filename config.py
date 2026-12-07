@@ -3,15 +3,31 @@
 필터 기준. 튜닝은 전부 이 파일에서만 한다. watch.py는 건드릴 필요 없음.
 """
 
-# ── 수집 대상 카테고리 (위비티 cidx) ────────────────────────────
-# 1=기획/아이디어  2=광고/마케팅  3=논문/리포트  10=영상/UCC/사진
-# 19=디자인/캐릭터/웹툰  20=웹/모바일/IT  21=게임/소프트웨어
-# 22=과학/공학  23=문학  24=건축/건설/인테리어  25=네이밍/슬로건
-# 26=예체능  27=대외활동/서포터즈  88=취업/창업  89=봉사활동  28=해외  29=기타
-CATEGORIES = [22, 1, 3, 19, 20]   # 20 = 웹/모바일/IT (해커톤이 주로 여기로 올라옴)
+# ── 수집 대상 사이트 ─────────────────────────────────────────
+# enabled=False 로 끄면 그 사이트는 건너뛴다.
+# 새로 켠 사이트는 첫 실행 때 메일 없이 기준선만 저장한다 (과거 공고 폭탄 방지).
+SOURCES = {
+    # cidx: 1=기획/아이디어 3=논문/리포트 19=디자인 20=웹/모바일/IT 21=게임/SW
+    #       22=과학/공학 24=건축 88=취업/창업 (전체 목록은 README)
+    "wevity":       {"enabled": True, "categories": [22, 1, 3, 19, 20], "max_pages": 4},
+    # Txt_bcode: 030310001=학문·과학·IT  031410001=아이디어·건축·창업  031810001=다양한 분야
+    "contestkorea": {"enabled": True, "categories": ["030310001", "031410001"], "rows": 60},
+    "allcon":       {"enabled": True, "max_pages": 6},   # 진행중 전체가 70~80건 수준
+    "linkareer":    {"enabled": True, "max_pages": 5},   # 최신순 20건/페이지
+    "thinkyou":     {"enabled": True, "max_pages": 4},   # 최신순 45건/페이지
+    # DAKER는 제목·마감일을 못 읽는다. 새 해커톤 URL이 생기면 별도 칸으로만 알려준다.
+    "daker":        {"enabled": True},
+    # DACON은 AWS WAF 봇 차단이라 미지원 (우회하지 않음). 데이콘 대회는
+    # 콘테스트코리아에 상당수 올라오므로 그쪽으로 잡힌다.
+}
 
-MAX_PAGES = 4          # 카테고리당 최대 페이지 (15건/페이지)
-REQUEST_DELAY = 3.0    # robots.txt의 Crawl-delay: 3 준수
+REQUEST_DELAY = 3.0    # 모든 요청 사이 대기 (위비티 robots.txt Crawl-delay: 3 기준)
+
+# 분야 칸에 이 문자열이 있으면 '공학 관련'으로 본다 (사이트마다 표기가 다름)
+TECH_FIELDS = ["과학/공학", "과학·공학", "학문•과학•IT", "IT/SW", "웹/모바일/IT"]
+
+# 응모대상 정보가 있는 사이트(콘테스트코리아·올콘)에서, 이 중 하나도 없으면 탈락
+TARGET_OK = ["대학생", "대학원생", "일반인", "제한없음", "누구나", "전국민", "청년"]
 
 # ── 하드 필터 ────────────────────────────────────────────────
 MIN_DDAY = 21          # 마감까지 최소 일수. 2학년이 3주 미만에 완성물 내긴 어렵다
@@ -19,34 +35,60 @@ MAX_DDAY = 200         # 너무 먼 건은 노이즈
 SCORE_MIN = 7          # 이 점수 미만은 탈락
 REQUIRE_TECH = True    # 공학 키워드(가중치 3이상) 또는 분야 "과학/공학" 하나는 반드시 있어야 통과
 
-# 제목에 하나라도 걸리면 즉시 탈락
-BLOCK_TITLE = [
-    "사진", "숏폼", "영상", "UCC", "브이로그", "웹툰", "일러스트", "캐릭터",
-    "문학", "시나리오", "수필", "소설", "글쓰기", "작문", "백일장",
-    "음악", "뮤직", "작곡", "무용", "연극",
-    "네이밍", "슬로건", "표어", "캘리그라피",
-    "초등", "중학", "고교", "고등학생", "청소년", "어린이", "유아",
-    "대학원생 대상", "재직자", "직장인",
-]
+# ── 키워드 ──────────────────────────────────────────────────
+# 찾는 단어 / 제외할 단어 / 제외할 주최는 keywords.txt 에서 관리한다.
+# 아래 코드는 그 파일을 읽어서 BLOCK_TITLE, BLOCK_ORGAN, WEIGHT_TITLE 을 만든다.
+def _load_keywords(path):
+    import re
+    from pathlib import Path
+    sections = {"찾는 단어": "find", "제외할 단어": "block", "제외할 주최": "block_organ",
+                "꼭 챙길 행사": "must"}
+    find, block, block_organ, must, warn = {}, [], [], [], []
+    cur = None
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        m = re.fullmatch(r"\[(.+?)\]", line)
+        if m:
+            cur = sections.get(m.group(1).strip())
+            if cur is None:
+                warn.append(f"{n}행: 모르는 구역 [{m.group(1)}] — 무시")
+            continue
+        if cur is None:
+            warn.append(f"{n}행: 구역([찾는 단어] 등) 밖의 줄 — 무시")
+            continue
+        weight = 3.0
+        if cur == "find" and "=" in line:
+            line, w = line.rsplit("=", 1)
+            try:
+                weight = float(w)
+            except ValueError:
+                warn.append(f"{n}행: 점수 '{w.strip()}'가 숫자가 아님 — 3점으로 처리")
+        for word in (x.strip() for x in line.split(",")):
+            if not word:
+                continue
+            if len(word) < 2:
+                warn.append(f"{n}행: 한 글자 단어 '{word}'는 오탐 위험으로 무시")
+                continue
+            if cur == "find":
+                find[word] = weight
+            elif cur == "block":
+                block.append(word)
+            elif cur == "must":
+                must.append(word)
+            else:
+                block_organ.append(word)
+    for w in warn:
+        print(f"  [keywords.txt] {w}")
+    weights = {}
+    for word, w in find.items():
+        weights.setdefault(w, []).append(word)
+    return block, block_organ, dict(sorted(weights.items(), reverse=True)), must
 
-# 주최사에 걸리면 탈락 (급 낮은 주최 걸러내기용, 필요시 추가)
-BLOCK_ORGAN = []
 
-# ── 가중치 ──────────────────────────────────────────────────
-# 제목+분야 텍스트에 포함되면 점수 가산
-# 가중치 3 이상 = "공학 키워드". REQUIRE_TECH 판정에 쓰인다.
-# 주의: 한 글자 단어는 절대 넣지 말 것. "열"을 넣으면 "열린정부"가 매칭된다.
-WEIGHT_TITLE = {
-    4: ["기계", "자작", "기구설계", "금형", "제조", "생산기술", "공작기계",
-        "메카", "유체", "열전달", "열설계", "구조해석", "응력"],
-    3: ["설계", "자동차", "모빌리티", "로봇", "드론", "무인기", "항공", "우주",
-        "3D프린팅", "3D 프린팅", "적층제조", "반도체", "배터리", "이차전지",
-        "진동", "소음", "열교환", "플랜트", "공정", "자동화", "메이커",
-        "캡스톤", "창의설계", "시뮬레이션", "CAE", "CAD", "해커톤"],
-    2: ["공학", "에너지", "탄소중립", "친환경", "스마트시티", "스마트팩토리",
-        "제품디자인", "산업디자인", "경진대회", "챌린지", "융합"],
-    1: ["대학생", "논문", "아이디어", "데이터", "AI", "인공지능", "과학"],
-}
+BLOCK_TITLE, BLOCK_ORGAN, WEIGHT_TITLE, MUST = _load_keywords(
+    __import__("pathlib").Path(__file__).parent / "keywords.txt")
 
 # 주최사 급 — 스펙 가치 반영
 # suffix: 주최사명이 이 글자로 '끝날' 때만 매칭 (부/청/처는 부분일치하면
@@ -54,6 +96,8 @@ WEIGHT_TITLE = {
 ORGAN_SUFFIX = {
     3: ["부", "청", "처", "위원회", "원"],
 }
+# 지자체: '청'으로 끝나도 부처급이 아니다 (수영구청이 +3 받던 문제). 이 접미사면 아래 점수로 고정
+ORGAN_LOCAL = (["구청", "시청", "군청", "도청", "교육청"], 1)
 # contains: 부분일치
 ORGAN_CONTAINS = {
     2.5: ["삼성", "현대자동차", "현대차", "LG", "SK", "포스코", "POSCO",
@@ -61,6 +105,15 @@ ORGAN_CONTAINS = {
     2: ["공단", "공사", "진흥원", "연구원", "학회", "진흥회", "한국산업"],
     1: ["대학교", "KAIST", "POSTECH", "UNIST", "GIST", "DGIST"],
 }
+
+# ── 작년 이맘때 행사 ──────────────────────────────────────────
+# 공고 이력(state/history.jsonl)을 쌓아두고, 작년 이맘때 공고됐는데 올해는 아직 안 뜬
+# 행사를 메일에 따로 보여준다. 키워드 필터는 똑같이 적용하고 마감일 조건만 뺀다.
+ANNUAL = True
+ANNUAL_LEAD_DAYS = 35   # 작년 공고일 기준 며칠 앞서 미리 알려줄지
+ANNUAL_LAG_DAYS = 7     # 작년 공고일이 지났어도 며칠까지는 알려줄지 (올해 늦어질 수 있음)
+HISTORY_DAYS = 430      # 이력 보관 기간
+BACKFILL_DAYS = 420     # --backfill 때 콘테스트코리아에서 거슬러 올라갈 기간
 
 # ── 메일 ────────────────────────────────────────────────────
 SUBJECT_PREFIX = "[공모전]"
