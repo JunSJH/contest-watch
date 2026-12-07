@@ -253,9 +253,12 @@ def render(passed: list[dict], rejected: list[dict]) -> tuple[str, str]:
 
 
 def send_mail(subject: str, html: str) -> None:
-    user = os.environ["GMAIL_USER"]
-    pw = os.environ["GMAIL_APP_PASSWORD"].replace(" ", "")
-    to = os.environ.get("MAIL_TO", user)
+    # GitHub Actions는 등록 안 된 secret을 '빈 문자열'로 넣는다 → get(key, 기본값)으로는 못 거름
+    user = (os.environ.get("GMAIL_USER") or "").strip()
+    pw = (os.environ.get("GMAIL_APP_PASSWORD") or "").replace(" ", "")
+    if not user or not pw:
+        raise SystemExit("GMAIL_USER / GMAIL_APP_PASSWORD secret이 비어 있음 (이름 오타 확인)")
+    to = (os.environ.get("MAIL_TO") or "").strip() or user
 
     msg = EmailMessage()
     msg["Subject"] = subject
