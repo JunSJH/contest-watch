@@ -15,6 +15,10 @@ on:
         description: "현재 통과분 전체를 메일로 보내서 Gmail 설정 확인 (상태 저장 안 함)"
         type: boolean
         default: false
+      backfill:
+        description: "과거 공고 이력 채우기 (최초 1회만. 메일 안 보냄)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write          # state/seen.json 커밋 back 하기 위함
@@ -41,13 +45,17 @@ jobs:
           # 선택: 없으면 규칙 기반 필터만 동작
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
-          python watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.test_mail && '--test-mail' || '' }}
+          python watch.py ${{ inputs.dry_run && '--dry-run' || '' }} ${{ inputs.test_mail && '--test-mail' || '' }} ${{ inputs.backfill && '--backfill' || '' }}
 
       - name: Commit state
         if: ${{ !inputs.dry_run && !inputs.test_mail }}
         run: |
           git config user.name  "contest-watch"
           git config user.email "actions@users.noreply.github.com"
+          git add state/
+          git diff --staged --quiet || git commit -m "state: $(date -u +%F)"
+          git push
+
           git add state/seen.json
           git diff --staged --quiet || git commit -m "state: $(date -u +%F)"
           git push
